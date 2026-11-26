@@ -886,7 +886,12 @@ extern uint dhd_force_tx_queueing;
 #define WIFI_TURNOFF_DELAY		DEFAULT_WIFI_TURNOFF_DELAY
 #endif /* WIFI_TURNOFF_DELAY */
 
-#define DEFAULT_WIFI_TURNON_DELAY		200
+/*
+ * Leadcore lte26007: WiFi down/up 重新上电后 SDIO 命令超时
+ * (sdio_reset_comm/F1 signature 后 nvram 下载失败 -35), 200ms 不足.
+ * 加大到 1000ms 等待芯片稳定.
+ */
+#define DEFAULT_WIFI_TURNON_DELAY		1000
 #ifndef WIFI_TURNON_DELAY
 #define WIFI_TURNON_DELAY		DEFAULT_WIFI_TURNON_DELAY
 #endif /* WIFI_TURNON_DELAY */

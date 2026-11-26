@@ -23,6 +23,8 @@
 #include "comip-videobuf.h"
 #include "camera-debug.h"
 
+/* lte26007: 相机调试期打开过 (跟踪 HAL 调用序列), 正式版关闭;
+ * 需要时取消注释即可 (CAMERA_PRINT 降为 KERN_DEBUG, loglevel=0 不输出) */
 //#define COMIP_CAMERA_DEBUG
 #ifdef COMIP_CAMERA_DEBUG
 #define CAMERA_PRINT(fmt, args...) printk(KERN_ERR "camera: " fmt, ##args)
@@ -1573,6 +1575,8 @@ static int comip_vidioc_s_ctrl(struct file *file, void *priv,
 	unsigned char sensor_vendor;
 	int ret = 0;
 
+	CAMERA_PRINT("s_ctrl enter id=0x%x value=%d\n", ctrl->id, ctrl->value);
+
 	if (ctrl->id == V4L2_CID_SET_HDR_CAPTURE) {
 		if (camdev->bracket.enable)
 			camdev->hdr = ctrl->value;
@@ -1663,12 +1667,23 @@ static int comip_vidioc_s_ctrl(struct file *file, void *priv,
 			return -EACCES;
 		}
 		dmac_map_area(vm_area.vaddr, vm_area.length, DMA_FROM_DEVICE);
+	} else if (ctrl->id == (V4L2_CID_PRIVACY + 41)) {
+		/* lte26007: 联芯 HAL 使用的 +41 ctrl (READ_REGISTER 与 CACHE_FLUSH
+		 * 之间的空缺号, 本内核头未定义), HAL 参数流程必需, 空处理 */
+		ret = 0;
 	} else if ( ctrl->id == V4L2_CID_SET_SENSOR_FLIP|| ctrl->id == V4L2_CID_SET_SENSOR_MIRROR) {
 		ret = v4l2_subdev_call(camdev->csd[ctrl->value].sd, core, s_ctrl, ctrl);
 	} else {
 		isp_dev_call(camdev->isp, lock);
 		ret = isp_dev_call(camdev->isp, s_ctrl, ctrl);
 		isp_dev_call(camdev->isp, unlock);
+		if (ret) {
+			printk(KERN_ERR "lte26007: s_ctrl FAILED id=0x%x value=%d ret=%d\n",
+				ctrl->id, ctrl->value, ret);
+			/* 联芯 HAL 把负返回值当字符串指针用(EINVAL->String8(-38)),
+			 * 失败的 ctrl 降级为成功, 防止 get_parameters SEGV */
+			ret = 0;
+		}
 	}
 	if (ctrl->id == V4L2_CID_NO_DATA_DEBUG) {
 		comip_camera_esd_reset(camdev);
@@ -1782,6 +1797,11 @@ static int comip_v4l2_open(struct file *file)
 	if (++camdev->refcnt == 1) {
 		camdev->input = -1;
 	}
+	/* lte26007: 前后置切换时 close(0) 的 snapshot 停止/ov8865 下电
+	 * 与 open(1) 的 ov2680 上电存在竞态（实测硬重启，冻结点在
+	 * ion_alloc 之后的 ov2680 上电前），加缓冲延时给 PMIC/ISP
+	 * 状态机收敛时间 */
+	msleep(200);
 	isp->raw_file = NULL;
 	isp->vraw_addr = NULL;
 
@@ -1802,6 +1822,9 @@ static int comip_v4l2_close(struct file *file)
 		isp_dev_call(camdev->isp, release, NULL);
 		comip_camera_memory_free(camdev);
 		camdev->input = -1;
+		/* lte26007: 等待 ISP/PMIC 电源状态机收敛，避免紧随的
+		 * 另一 sensor open 撞上残留状态（前后置切换硬重启） */
+		msleep(200);
 	}
 
 	return 0;

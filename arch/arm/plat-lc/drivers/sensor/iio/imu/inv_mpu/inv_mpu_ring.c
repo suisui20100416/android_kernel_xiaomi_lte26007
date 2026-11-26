@@ -362,8 +362,17 @@ int set_inv_enable(struct iio_dev *indio_dev,
 	struct inv_reg_map_s *reg;
 	int result;
 
-	if (st->chip_config.is_asleep)
-		return -EINVAL;
+	if (st->chip_config.is_asleep) {
+		/*
+		 * lte26007: the HAL keeps its own power state and may skip the
+		 * power_state sysfs write (it believes the chip is awake), while
+		 * the driver has marked the chip asleep on runtime suspend.
+		 * Wake the chip here instead of failing the buffer enable.
+		 */
+		result = st->set_power_state(st, true);
+		if (result)
+			return result;
+	}
 	reg = &st->reg;
 	if (enable) {
 		result = inv_reset_fifo(indio_dev);

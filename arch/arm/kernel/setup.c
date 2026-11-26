@@ -893,8 +893,16 @@ static int c_show(struct seq_file *m, void *v)
 		cpuid = is_smp() ? per_cpu(cpu_data, i).cpuid : read_cpuid_id();
 		seq_printf(m, "model name\t: %s rev %d (%s)\n",
 			   cpu_name, cpuid & 15, elf_platform);
+#if defined(CONFIG_ARCH_LC186X) || defined(CONFIG_ARCH_LC181X)
+		/* lte26007: 联芯平台 CPU part(0xc07 Cortex-A7) 不在 proc-v7
+		 * 型号表中, 默认显示通用的 "ARMv7 Processor rev ..".
+		 * Settings 的 "关于手机->处理器" 直接读本行, 这里输出 SoC
+		 * 型号 (仅影响显示, processor 小写行仍按在线 CPU 计数)。 */
+		seq_printf(m, "Processor\t: Leadcore LC1860C (Cortex-A7 Quad-core 1.5GHz)\n");
+#else
 		seq_printf(m, "Processor\t: %s rev %d (%s)\n",
 			   cpu_name, cpuid & 15, elf_platform);
+#endif
 
 #if defined(CONFIG_SMP)
 		seq_printf(m, "BogoMIPS\t: %lu.%02lu\n",

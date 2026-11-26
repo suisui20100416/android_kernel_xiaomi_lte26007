@@ -1787,7 +1787,16 @@ ssize_t inv_dmp_firmware_write(struct file *fp, struct kobject *kobj,
 	indio_dev = dev_get_drvdata(container_of(kobj, struct device, kobj));
 	st = iio_priv(indio_dev);
 
-	if (st->chip_config.is_asleep || st->chip_config.firmware_loaded)
+	if (st->chip_config.is_asleep) {
+		/*
+		 * lte26007: the HAL may write the DMP firmware before it wakes
+		 * the chip; wake it here instead of failing the load.
+		 */
+		result = st->set_power_state(st, true);
+		if (result)
+			return result;
+	}
+	if (st->chip_config.firmware_loaded)
 		return -EINVAL;
 
 	reg = &st->reg;

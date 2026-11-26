@@ -2,7 +2,7 @@
 # Makefile for ST-Ericsson CG2900 connectivity combo controller
 #
 
-ccflags-$(CONFIG_CG2900) :=	-Iarch/arm/plat-lc/drivers/wireless/cg2900/include \
+ccflags-$(CONFIG_CG2900) :=	-I$(srctree)/arch/arm/plat-lc/drivers/wireless/cg2900/include \
 				-Iarch/arm/mach-comip 
 
 obj-$(CONFIG_CG2900)	+= 	devices-cg2900.o \

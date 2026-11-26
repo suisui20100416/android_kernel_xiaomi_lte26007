@@ -95,7 +95,7 @@ endif
 
 # Use our defines when compiling
 ccflags-y += $(DEFINES) -I$(KBASE_PATH)   -I$(KBASE_PLATFORM_PATH) -I$(UMP_PATH)
-ccflags-y += -Idrivers/staging/android
+ccflags-y += -I$(srctree)/drivers/staging/android
 subdir-ccflags-y += $(DEFINES) -I$(KBASE_PATH)   -I$(KBASE_PLATFORM_PATH) -I$(OSK_PATH) -I$(UMP_PATH)
 
 SRC := \

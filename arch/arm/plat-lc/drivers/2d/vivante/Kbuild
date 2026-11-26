@@ -24,7 +24,7 @@
 #
 
 define my-dir
-arch/arm/plat-lc/drivers/2d/vivante
+$(srctree)/arch/arm/plat-lc/drivers/2d/vivante
 endef
 
 
@@ -217,7 +217,7 @@ EXTRA_CFLAGS += -I$(AQROOT)/hal/kernel
 EXTRA_CFLAGS += -I$(AQARCH)/hal/kernel
 EXTRA_CFLAGS += -I$(AQROOT)/hal/kernel/inc
 EXTRA_CFLAGS += -I$(AQROOT)/hal/os/linux/kernel
-EXTRA_CFLAGS += -Idrivers/staging/android
+EXTRA_CFLAGS += -I$(srctree)/drivers/staging/android
 
 obj-$(CONFIG_VIVANTE) = galcore.o
 

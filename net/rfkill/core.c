@@ -113,7 +113,12 @@ static LIST_HEAD(rfkill_list);	/* list of registered rf switches */
 static DEFINE_MUTEX(rfkill_global_mutex);
 static LIST_HEAD(rfkill_fds);	/* list of open fds of /dev/rfkill */
 
-static unsigned int rfkill_default_state = 1;
+/*
+ * Leadcore lte26007: 默认 unblocked. 原值 1(blocked) 会让所有新注册的
+ * rfkill 通过 rfkill_sync_work 同步到全局 blocked 状态, init_sw_state(0)
+ * 被覆盖 -> wpa_supplicant wlan0 UP 永远 ERFKILL(132).
+ */
+static unsigned int rfkill_default_state = 0;
 module_param_named(default_state, rfkill_default_state, uint, 0444);
 MODULE_PARM_DESC(default_state,
 		 "Default initial state for all radio types, 0 = radio off");

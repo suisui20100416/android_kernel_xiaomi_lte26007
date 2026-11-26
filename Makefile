@@ -358,7 +358,7 @@ USERINCLUDE    := \
 		-Iarch/$(hdr-arch)/include/generated/uapi \
 		-I$(srctree)/include/uapi \
 		-Iinclude/generated/uapi \
-		-Idrivers/staging/android/uapi \
+		-I$(srctree)/drivers/staging/android/uapi \
                 -include $(srctree)/include/linux/kconfig.h
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
@@ -368,7 +368,7 @@ LINUXINCLUDE    := \
 		-Iarch/$(hdr-arch)/include/generated \
 		$(if $(KBUILD_SRC), -I$(srctree)/include) \
 		-Iinclude \
-		-Idrivers/staging/android \
+		-I$(srctree)/drivers/staging/android \
 		$(USERINCLUDE)
 
 KBUILD_CPPFLAGS := -D__KERNEL__

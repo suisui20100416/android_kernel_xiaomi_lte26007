@@ -269,6 +269,13 @@ void bluesleep_outgoing_data(void)
 	if (gpio_get_value(bsi->ext_wake) == (!bsi->ext_wake_polarity)) {
 
 		BT_SLP_DBG("tx was sleeping");
+		/* lte26007: tx_timer 到期时先拉低 ext_wake, 再异步做
+		 * bluesleep_can_sleep() 检查; 若 can_sleep=false(host_wake 高/
+		 * uport 未就绪)则 BT_ASLEEP 不会置位, 而芯片实际已进入
+		 * UART sleep. 此时原 bluesleep_sleep_wakeup() 的 BT_ASLEEP
+		 * 判断会跳过唤醒, 芯片收不到后续 HCI 命令(0xC52 超时 ->
+		 * stack 循环重启). 这里无条件拉高 BT_WAKE 再走原唤醒流程. */
+		gpio_set_value(bsi->ext_wake, bsi->ext_wake_polarity);
 		bluesleep_sleep_wakeup();
 	}
 
