@@ -53,6 +53,11 @@
 #define BUFFER_NUMS	FB_MEMORY_NUM
 #define LOGO_PHY_ADDR	FB_MEMORY_BASE
 
+/* lte26007 H28.5: gralloc HW_FB 直通翻页时 GPU 经 dma-buf 直接写 fb0，
+ * CPU 无脏 cache line，pan 时无需 dmac_flush_range（节省 ~0.7ms/帧）。
+ * gralloc 在 fb_var_screeninfo.activate 中带此位；普通 CPU memcpy 路径清位保持 flush。 */
+#define COMIPFB_ACTIVATE_NOFLUSH	(1 << 24)
+
 #ifdef CONFIG_FB_COMIP_ESD
 #define ESD_MONITOR_PERIOD		(2 * HZ) /* 2s */
 #define ESD_RESET_MIPI_DELEY		(30)	/* us */
@@ -899,10 +904,23 @@ static int comipfb_activate_var(struct fb_var_screeninfo *var,
 	if (layer->buf_addr != address) {
 		layer->buf_addr = address;
 		cfg_flag |= LCDC_LAYER_CFG_BUF;
-		//if (layer->parent->pdata->flags & COMIPFB_CACHED_BUFFER)
-			//dmac_flush_range((void *)(layer->vm_start + offset),
-				//(void *)(layer->vm_start + offset +
-				//layer->win_x_size * layer->win_y_size * var->bits_per_pixel / 8));
+		/* lte26007: CACHED_BUFFER 模式下 fb mmap 为可缓存映射，翻页前
+		 * 把新显示 buffer 的脏 cache line 刷回 DDR，供 LCDC DMA 读取。 */
+		/* lte26007 H28: 不能用 layer->vm_start 做 dmac_flush_range。
+		 * vm_start 只是最后一个 mmap(/dev/fb0) 的进程虚拟地址；HW_FB 下
+		 * gralloc allocator 进程也会 mmap fb0，随后 HWC/SF 进程 ioctl 翻页时
+		 * 该用户地址在 SF 的 mm 中未映射，v7_dma_flush_range 直接 Oops/panic
+		 * (2026-12-20 实测 b40ee000)。改用内核 vmap 地址 map_cpu（同一物理
+		 * fb 内存的 PAGE_KERNEL 映射，全局有效）。 */
+		if ((layer->parent->pdata->flags & COMIPFB_CACHED_BUFFER) &&
+		    layer->map_cpu &&
+		    !(var->activate & COMIPFB_ACTIVATE_NOFLUSH)) {
+			unsigned long flush_start = (unsigned long)layer->map_cpu + offset;
+			unsigned long flush_end = flush_start +
+				(unsigned long)layer->win_x_size * layer->win_y_size *
+				var->bits_per_pixel / 8;
+			dmac_flush_range((void *)flush_start, (void *)flush_end);
+		}
 	}
 	if (cfg_flag)
 		comipfb_config_layer(layer, cfg_flag);
@@ -1618,7 +1636,10 @@ static int comipfb_layer_init(struct comipfb_layer_info *layer,
 	layer->src_width = fbi->display_info.xres;
 	layer->alpha = 255; // 255 = solid 0 = transparent
 	layer->alpha_en = 0;
-	layer->input_format = LCDC_LAYER_INPUT_FORMAT_ARGB8888;
+	/* lte26007: Android Q HWC fb_post 写入 fb0 的是 RGBA_8888（内存字节
+	 * R,G,B,A）；旧默认 ARGB8888 会按 B,G,R,A 解释导致红蓝通道互换
+	 * （画面偏黄/反色）。ABGR8888 对应 RGBA_8888 字节序。 */
+	layer->input_format = LCDC_LAYER_INPUT_FORMAT_ABGR8888;
 	layer->buf_num = BUFFER_NUMS;
 
 	comipfb_get_var(&layer->fb.var, fbi);

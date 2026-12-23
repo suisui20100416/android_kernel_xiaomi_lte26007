@@ -351,7 +351,7 @@ static int parser_emmc_modem_img_head(struct comip_modem_data *modem_data)
 
 	sprintf(path, "/dev/block/platform/comip-mmc.1/by-name/%s", modem_data->arm_partition_name);
 	img_file = filp_open(path, O_RDONLY, 0);
-	if (img_file > 0) {
+	if (!IS_ERR_OR_NULL(img_file)) {
 		head_tag = kzalloc(modem_tag_len, GFP_KERNEL);
 		old_fs = get_fs();
 		set_fs(KERNEL_DS);
@@ -402,7 +402,7 @@ static int load_emmc_modem_image(struct comip_modem_data *modem_data)
 
 				sprintf(path, "/dev/block/platform/comip-mmc.1/by-name/%s", modem_data->arm_partition_name);
 				img_file = filp_open(path, O_RDONLY, 0);
-				if (img_file) {
+				if (!IS_ERR_OR_NULL(img_file)) {
 					old_fs = get_fs();
 					set_fs(KERNEL_DS);
 					img_file->f_op->llseek(img_file, modem_tag_len,0);
@@ -425,7 +425,7 @@ static int load_emmc_modem_image(struct comip_modem_data *modem_data)
 				}
 				sprintf(path, "/dev/block/platform/comip-mmc.1/by-name/%s", modem_data->zsp_partition_name);
 				img_file = filp_open(path, O_RDONLY, 0);
-				if (img_file) {
+				if (!IS_ERR_OR_NULL(img_file)) {
 					old_fs = get_fs();
 					set_fs(KERNEL_DS);
 					len = img_file->f_op->read(img_file, modem_data->mem_base + pos->ram_offset,
@@ -958,29 +958,46 @@ static ssize_t modem_bridge_info_show(struct device *dev,
 	modem_data = dev_get_drvdata(dev);
 	modem_base_info = &modem_data->modem_base_info;
 
-	buff += sprintf(buff, "modem_bridge_info_show begin:\n");
+	/* sysfs supplies a single PAGE_SIZE buffer; scnprintf truncates safely. */
+	buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+			  "modem_bridge_info_show begin:\n");
 	list_for_each_entry_safe(pos, n,  &modem_base_info->bridge_head, list){
-		buff += sprintf(buff, "bridge name: %s\n",pos->name);
-		buff += sprintf(buff, "bridge type: 0x%x\n",pos->type);
-		buff += sprintf(buff, "bridge tx_id: 0x%x\n",pos->tx_id);
-		buff += sprintf(buff, "bridge tx_addr: 0x%x\n",pos->tx_addr);
-		buff += sprintf(buff, "bridge tx_len: 0x%x\n",pos->tx_len);
-		buff += sprintf(buff, "bridge rx_id: 0x%x\n",pos->rx_id);
-		buff += sprintf(buff, "bridge rx_addr: 0x%x\n",pos->rx_addr);
-		buff += sprintf(buff, "bridge rx_len: 0x%x\n",pos->rx_len);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "bridge name: %s\n",pos->name);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "bridge type: 0x%x\n",pos->type);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "bridge tx_id: 0x%x\n",pos->tx_id);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "bridge tx_addr: 0x%x\n",pos->tx_addr);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "bridge tx_len: 0x%x\n",pos->tx_len);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "bridge rx_id: 0x%x\n",pos->rx_id);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "bridge rx_addr: 0x%x\n",pos->rx_addr);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "bridge rx_len: 0x%x\n",pos->rx_len);
 		if (pos->property.pro_b.packet) {
-			buff += sprintf(buff, "bridge rx_pkt_maxnum: 0x%x\n",pos->rx_pkt_maxnum);
-			buff += sprintf(buff, "bridge rx_pkt_maxsize: 0x%x\n",pos->rx_pkt_maxsize);
-			buff += sprintf(buff, "bridge tx_pkt_maxnum: 0x%x\n",pos->tx_pkt_maxnum);
-			buff += sprintf(buff, "bridge tx_pkt_maxsize: 0x%x\n",pos->tx_pkt_maxsize);
+			buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+					  "bridge rx_pkt_maxnum: 0x%x\n",pos->rx_pkt_maxnum);
+			buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+					  "bridge rx_pkt_maxsize: 0x%x\n",pos->rx_pkt_maxsize);
+			buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+					  "bridge tx_pkt_maxnum: 0x%x\n",pos->tx_pkt_maxnum);
+			buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+					  "bridge tx_pkt_maxsize: 0x%x\n",pos->tx_pkt_maxsize);
 		}
 		if (pos->property.pro_b.flow_ctl) {
-			buff += sprintf(buff, "bridge rx_ctl_id: 0x%x\n",pos->rx_ctl_id);
-			buff += sprintf(buff, "bridge tx_ctl_id: 0x%x\n",pos->tx_ctl_id);
+			buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+					  "bridge rx_ctl_id: 0x%x\n",pos->rx_ctl_id);
+			buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+					  "bridge tx_ctl_id: 0x%x\n",pos->tx_ctl_id);
 		}
-		buff += sprintf(buff, "\n");
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf), "\n");
 	}
-	buff += sprintf(buff, "modem_bridge_info_show end:\n");
+	buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+			  "modem_bridge_info_show end:\n");
 	return (buff - buf);
 }
 
@@ -1002,15 +1019,21 @@ static ssize_t modem_img_info_show(struct device *dev,
 	modem_data = dev_get_drvdata(dev);
 	modem_base_info = &modem_data->modem_base_info;
 
-	buff += sprintf(buff, "modem_img_info_show begin:\n");
+	buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+			  "modem_img_info_show begin:\n");
 	list_for_each_entry_safe(pos, n,  &modem_base_info->img_info_head, list){
-		buff += sprintf(buff, "modem_img img_id: 0x%x\n",pos->img_id);
-		buff += sprintf(buff, "modem_img bin_offset: 0x%x\n",pos->bin_offset);
-		buff += sprintf(buff, "modem_img ram_offset: 0x%x\n",pos->ram_offset);
-		buff += sprintf(buff, "modem_img len: 0x%x\n",pos->len);
-		buff += sprintf(buff, "\n");
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "modem_img img_id: 0x%x\n",pos->img_id);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "modem_img bin_offset: 0x%x\n",pos->bin_offset);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "modem_img ram_offset: 0x%x\n",pos->ram_offset);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "modem_img len: 0x%x\n",pos->len);
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf), "\n");
 	}
-	buff += sprintf(buff, "modem_img_info_show end:\n");
+	buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+			  "modem_img_info_show end:\n");
 	return (buff - buf);
 }
 
@@ -1032,11 +1055,14 @@ static ssize_t modem_set_info_show(struct device *dev,
 	modem_data = dev_get_drvdata(dev);
 	modem_base_info = &modem_data->modem_base_info;
 
-	buff += sprintf(buff, "modem_set_info_show begin:\n");
+	buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+			  "modem_set_info_show begin:\n");
 	list_for_each_entry_safe(pos, n,  &modem_base_info->set_info_head, list)
-		buff += sprintf(buff, "modem_set_info addr:0x%x, addr_type:0x%x, value:0x%x\n",
-					pos->addr, pos->addr_type, pos->value);
-	buff += sprintf(buff, "modem_set_info_show end:\n");
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "modem_set_info addr:0x%x, addr_type:0x%x, value:0x%x\n",
+				  pos->addr, pos->addr_type, pos->value);
+	buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+			  "modem_set_info_show end:\n");
 	return (buff - buf);
 }
 
@@ -1057,11 +1083,14 @@ static ssize_t modem_get_info_show(struct device *dev,
 	modem_data = dev_get_drvdata(dev);
 	modem_base_info = &modem_data->modem_base_info;
 
-	buff += sprintf(buff, "modem_get_info_show:\n");
+	buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+			  "modem_get_info_show:\n");
 	list_for_each_entry_safe(pos, n,  &modem_base_info->get_info_head, list)
-		buff += sprintf(buff, "modem_get_info info_id:0x%x, addr_type:0x%x, addr:0x%x, len:0x%x\n",
-					pos->info_id, pos->info.type, pos->info.addr, pos->info.len);
-	buff += sprintf(buff, "modem_get_info_show end\n");
+		buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+				  "modem_get_info info_id:0x%x, addr_type:0x%x, addr:0x%x, len:0x%x\n",
+				  pos->info_id, pos->info.type, pos->info.addr, pos->info.len);
+	buff += scnprintf(buff, PAGE_SIZE - (buff - buf),
+			  "modem_get_info_show end\n");
 	return (buff - buf);
 }
 

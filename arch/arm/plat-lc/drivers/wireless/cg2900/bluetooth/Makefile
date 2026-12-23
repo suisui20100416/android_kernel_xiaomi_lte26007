@@ -3,7 +3,7 @@
 #
 
 ccflags-y :=					\
-	-Idrivers/staging/cg2900/include	\
+	-I$(srctree)/drivers/staging/cg2900/include	\
 	-Idrivers/staging/cg2900		\
 	-Iarch/arm/mach-comip
 

@@ -41,6 +41,8 @@
 #include <linux/platform_device.h>
 #include <linux/workqueue.h>
 #include <linux/clk.h>
+#include <linux/kthread.h>
+#include <linux/sched.h>
 
 #include <asm/byteorder.h>
 #include <asm/dma.h>
@@ -452,9 +454,17 @@ static const struct file_operations comip_u2d_proc_fops = {
 /******************
 mask: 1:mask,0:unmask
 *******************/
+/* lte26007: DAINTMSK 的读-改-写会被不同端点的并发 queue 调用打断
+ * （EP8 bulk-OUT 与 EP1 bulk-IN 由不同线程并发调用），丢位会导致某端点
+ * 中断静默。用专用 spinlock 串行化。 */
+static DEFINE_SPINLOCK(daintmsk_lock);
+
 static void usb_ep_int_mask(u8 ep_num, u8 mask)
 {
 	unsigned int val;
+	unsigned long flags;
+
+	spin_lock_irqsave(&daintmsk_lock, flags);
 
 	val = comip_u2d_read_reg32(USB_DAINTMSK);
 	
@@ -481,6 +491,8 @@ static void usb_ep_int_mask(u8 ep_num, u8 mask)
 	}
 
 	comip_u2d_write_reg32(val, USB_DAINTMSK);
+
+	spin_unlock_irqrestore(&daintmsk_lock, flags);
 }
 
 static void usb_reset(void)
@@ -1181,10 +1193,15 @@ static int u2d_ep_out_start(struct comip_ep *ep, struct comip_request *req)
 	comip_u2d_write_reg32(val, USB_DOEPSIZ(ep->ep_num));
 
 	smp_wmb();
-	/* start out dma */
+	/* lte26007: 按 dwc 规范先 CNAK 清 OUT NAK、再 EPEN 使能；
+	 * 单次写 CNAK|EPEN 在 EPENA 残留下可能被忽略。 */
 	val = comip_u2d_read_reg32(USB_DOEPCTL(ep->ep_num));
-	val |= USB_DIOEPCTL_CNAK | USB_DIOEPCTL_EPEN;
-	comip_u2d_write_reg32(val, USB_DOEPCTL(ep->ep_num));	
+	val |= USB_DIOEPCTL_CNAK;
+	comip_u2d_write_reg32(val, USB_DOEPCTL(ep->ep_num));
+	udelay(2);
+	val = comip_u2d_read_reg32(USB_DOEPCTL(ep->ep_num));
+	val |= USB_DIOEPCTL_EPEN;
+	comip_u2d_write_reg32(val, USB_DOEPCTL(ep->ep_num));
 
 	return 0;
 }
@@ -1568,6 +1585,9 @@ static void u2d_rx_dma_handle(struct comip_ep *ep,
 				__func__, ep->dma_desc->status);
 		}
 
+		if (length < 0 || length > req->req.length)
+			pr_err("comip-u2d: ep%d rx_len %d exceeds req_len %u\n",
+			       ep->ep_num, length, req->req.length);
 		DBG("ep%d-rx:%d\n",ep->ep_num,length);
 		req->req.actual += length;
 	} else {
@@ -2592,6 +2612,7 @@ static s32 comip_ep_set_halt(struct usb_ep *_ep, s32 value)
 {
 	unsigned long flags;
 	unsigned int val;
+	unsigned int addr;
 	struct comip_ep *ep;
 
 	ep = container_of(_ep, struct comip_ep, ep);
@@ -2600,23 +2621,35 @@ static s32 comip_ep_set_halt(struct usb_ep *_ep, s32 value)
 		return -EINVAL;
 	}
 
-	if (!list_empty(&ep->queue) && ep->dir_in) {
+	if (value && !list_empty(&ep->queue) && ep->dir_in) {
 		return (-EAGAIN);
 	}
 
-	INFO("ep%d set halt\n", ep->ep_num);
+	INFO("ep%d set halt value=%d\n", ep->ep_num, value);
 	spin_lock_irqsave(ep->lock, flags);
 	/* ep0 needs special care, may not necessary for U2D */
-	if (!ep->ep.desc)
-		ep->dev->ep0state = EP0_STALL;
-
-	/* and bulk/intr endpoints like dropping stalls too */
-	else {
-		/* flush endpoint FIFO & force STALL */
-		val = comip_u2d_read_reg32(USB_DIEPCTL(ep->ep_num));
-		val |= USB_DIOEPCTL_STALL;
-		comip_u2d_write_reg32(val, USB_DIEPCTL(ep->ep_num));
+	if (!ep->ep.desc) {
+		if (value)
+			ep->dev->ep0state = EP0_STALL;
+		spin_unlock_irqrestore(ep->lock, flags);
+		return 0;
 	}
+
+	/* lte26007: 原实现忽略 value 且固定写 USB_DIEPCTL，导致
+	 * usb_ep_clear_halt()（如 usb_ffs_kick 的 CLEAR_HALT）把 IN 端点
+	 * 置成 STALL；同时 OUT 端点（本平台 OUT 编号为 8..14）写到了错误
+	 * 的 IN 控制寄存器。按方向选择寄存器并正确处理 set/clear。 */
+	addr = ep->dir_in ? USB_DIEPCTL(ep->ep_num) : USB_DOEPCTL(ep->ep_num);
+	val = comip_u2d_read_reg32(addr);
+	if (value) {
+		val |= USB_DIOEPCTL_STALL;
+	} else {
+		val &= ~USB_DIOEPCTL_STALL;
+		if (ep->ep_type == USB_ENDPOINT_XFER_BULK ||
+		    ep->ep_type == USB_ENDPOINT_XFER_INT)
+			val |= USB_DIOEPCTL_SETD0PID;
+	}
+	comip_u2d_write_reg32(val, addr);
 	spin_unlock_irqrestore(ep->lock, flags);
 	return 0;
 }
@@ -3178,6 +3211,41 @@ int comip_u2d_charger_detect(struct comip_u2d *dev)
     return charger;
 }
 
+/* lte26007: 系统全核 idle 后会挂死（bootloader 配置的硬件低功耗状态
+ * 唤醒路径缺陷）。保持 CPU1 始终有可运行任务以永远不进入全核 idle。
+ * 用 SCHED_IDLE（而非 FIFO）以免饿死 CPU1 的 per-CPU kworker。 */
+static int idle_hog_thread(void *data)
+{
+	struct sched_param param = { .sched_priority = 0 };
+	int ret;
+
+	ret = sched_setscheduler(current, SCHED_IDLE, &param);
+	pr_info("lte26007: idle hog on cpu1, sched_setscheduler(SCHED_IDLE) ret=%d\n", ret);
+	while (!kthread_should_stop()) {
+		cpu_relax();
+		cond_resched();
+	}
+	return 0;
+}
+
+static void start_idle_hogs(void)
+{
+	int cpu;
+
+	for (cpu = 1; cpu < 2; cpu++) {
+		struct task_struct *t;
+
+		t = kthread_create(idle_hog_thread, NULL, "idle-hog/%d", cpu);
+		if (IS_ERR(t)) {
+			pr_warn("lte26007: idle hog create cpu %d failed: %ld\n",
+				cpu, PTR_ERR(t));
+			continue;
+		}
+		kthread_bind(t, cpu);
+		wake_up_process(t);
+	}
+}
+
 static void comip_charger_work(struct work_struct *work)
 {
     struct comip_u2d *dev = container_of(work, struct comip_u2d, charger_work);
@@ -3230,9 +3298,9 @@ static void comip_charger_work(struct work_struct *work)
         plugin_stat = LCUSB_EVENT_NONE;
         dev_info(dev->dev, "vbus removed!\n");
         comip_usb_xceiv_notify(status);
-
-        comip_u2d_pullup(NULL, 0);
-        comip_usb_power_set(0);
+        /* lte26007: PMIC vchg 会在充电终止后误报 VBUS removed（~19 分钟）；
+         * 关掉 USB 电源会让后续所有 enable 失败。保持 USB 供电/上拉，
+         * 仅记录状态。 */
         dev->linkstat = status;
         dev->lcusb.last_event = status;
     }
@@ -3378,6 +3446,7 @@ static int __init comip_u2d_probe(struct platform_device *pdev)
 	comip_u2d_create_proc_file();
 
         INIT_WORK(&dev->charger_work, comip_charger_work);
+	start_idle_hogs();
 	retval = pmic_callback_register(PMIC_EVENT_CHARGER, dev, comip_charger_irq);
 	if (retval) {
 		dev_err(dev->dev,"Fail to register charger_in_interrupt\n");

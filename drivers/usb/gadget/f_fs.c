@@ -466,6 +466,16 @@ static ssize_t ffs_ep0_write(struct file *file, const char __user *buf,
 				return ret;
 			}
 
+			/* lte26007: adbd 重开 ffs 时主机不会重发 SET_CONFIGURATION，
+			 * set_alt 不执行，ffs_epfile 的 ep 永为 NULL。ready 回调后
+			 * 主动使能已绑定函数的 endpoint；首次枚举 ffs->func 为空时
+			 * 跳过，由 set_alt 正常流程处理。 */
+			if (ffs->func) {
+				int epret = ffs_func_eps_enable(ffs->func);
+				if (epret)
+					pr_warn("ffs: re-enable eps failed: %d\n", epret);
+			}
+
 			set_bit(FFS_FL_CALL_CLOSED_CALLBACK, &ffs->flags);
 			return len;
 		}
@@ -794,7 +804,14 @@ first_try:
 
 		/* Allocate & copy */
 		if (!halt && !data) {
-			data = kzalloc(len, GFP_KERNEL);
+			/* lte26007: UDC 的 OUT DMA 描述符按 maxpacket 向上取整
+			 * (GET_DMA_BYTES)，USB 包可能比本次 read 请求长；按
+			 * maxpacket 对齐分配可避免 DMA 越过 kzalloc 对象，防止
+			 * 损坏相邻 slab 对象（H28.5 崩溃根因）。 */
+			size_t alloc_len = len;
+			if (read && ep->ep && ep->ep->maxpacket)
+				alloc_len = ALIGN(len, ep->ep->maxpacket);
+			data = kzalloc(alloc_len ? alloc_len : len, GFP_KERNEL);
 			if (unlikely(!data))
 				return -ENOMEM;
 
@@ -850,7 +867,10 @@ first_try:
 			usb_ep_dequeue(ep->ep, req);
 		} else {
 			ret = ep->status;
-			if (read && ret > 0 &&
+			if (read && ret > (ssize_t)len) {
+				pr_err("ffs: read len %zu got %zd, dropping\n", len, ret);
+				ret = -EOVERFLOW;
+			} else if (read && ret > 0 &&
 			    unlikely(copy_to_user(buf, data, ret)))
 				ret = -EFAULT;
 		}

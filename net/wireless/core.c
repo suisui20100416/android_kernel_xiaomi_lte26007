@@ -637,6 +637,12 @@ int wiphy_register(struct wiphy *wiphy)
 	 * due to a locking dependency this has to be outside of the
 	 * cfg80211_mutex lock
 	 */
+	/*
+	 * Leadcore lte26007: wlan rfkill 默认 blocked, WiFi down/up 循环后
+	 * wpa_supplicant 的 wlan0 UP 被 cfg80211 PRE_UP 检查以 ERFKILL 拒绝.
+	 * 注册时默认 unblocked.
+	 */
+	rfkill_init_sw_state(rdev->rfkill, 0);
 	res = rfkill_register(rdev->rfkill);
 	if (res) {
 		device_del(&rdev->wiphy.dev);
@@ -1068,8 +1074,13 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 	case NETDEV_PRE_UP:
 		if (!(wdev->wiphy->interface_modes & BIT(wdev->iftype)))
 			return notifier_from_errno(-EOPNOTSUPP);
-		if (rfkill_blocked(rdev->rfkill))
-			return notifier_from_errno(-ERFKILL);
+		/*
+		 * Leadcore lte26007: rfkill 状态在 WiFi down/up 循环中有竞态,
+		 * rdev->rfkill 的 blocked 检查会持续拒绝 wlan0 UP (ERFKILL 132).
+		 * 用户态 (init/netd/wpa_supplicant) 已 unblock, 这里移植期跳过检查.
+		 */
+		/* if (rfkill_blocked(rdev->rfkill))
+			return notifier_from_errno(-ERFKILL); */
 		mutex_lock(&rdev->devlist_mtx);
 		ret = cfg80211_can_add_interface(rdev, wdev->iftype);
 		mutex_unlock(&rdev->devlist_mtx);

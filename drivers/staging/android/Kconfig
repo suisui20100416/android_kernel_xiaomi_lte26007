@@ -19,6 +19,29 @@ config ANDROID_BINDER_IPC
 	  Android process, using Binder to identify, invoke and pass arguments
 	  between said processes.
 
+config ANDROID_BINDER_IPC_32BIT
+	bool "Use old (Android 4.4 and earlier) 32-bit binder ABI"
+	depends on !64BIT && ANDROID_BINDER_IPC
+	default y
+	---help---
+	  lte26007: 32-bit ARMv7 with Android 10 32-bit userspace.  This
+	  selects the BINDER_IPC_32BIT uapi variant (binder_size_t /
+	  binder_uintptr_t are __u32), matching the old leadcore binder and
+	  avoiding the need for 8-byte get_user on this 3.10 ARM port.
+
+config ANDROID_BINDER_DEVICES
+	string "Android Binder devices"
+	depends on ANDROID_BINDER_IPC
+	default "binder,hwbinder,vndbinder"
+	---help---
+	  Default value for the binder.devices parameter.
+
+	  The binder.devices parameter is a comma-separated list of strings
+	  that specifies the names of the binder device nodes that will be
+	  created. Each binder device has its own context manager, and is
+	  therefore logically separated from the other devices.
+	  Android 10 (Q) needs /dev/binder, /dev/hwbinder and /dev/vndbinder.
+
 config ASHMEM
 	bool "Enable the Anonymous Shared Memory Subsystem"
 	default n

@@ -1138,7 +1138,10 @@ static inline u16 socket_type_to_security_class(int family, int type, int protoc
 		case NETLINK_ROUTE:
 			return SECCLASS_NETLINK_ROUTE_SOCKET;
 		case NETLINK_FIREWALL:
-			return SECCLASS_NETLINK_FIREWALL_SOCKET;
+			/* lte26007: netlink_firewall_socket class removed (dropped by
+			 * Android 10 policy); fall back to the generic socket class,
+			 * same as upstream did when the class was retired. */
+			return SECCLASS_SOCKET;
 		case NETLINK_SOCK_DIAG:
 			return SECCLASS_NETLINK_TCPDIAG_SOCKET;
 		case NETLINK_NFLOG:
@@ -1150,7 +1153,8 @@ static inline u16 socket_type_to_security_class(int family, int type, int protoc
 		case NETLINK_AUDIT:
 			return SECCLASS_NETLINK_AUDIT_SOCKET;
 		case NETLINK_IP6_FW:
-			return SECCLASS_NETLINK_IP6FW_SOCKET;
+			/* lte26007: netlink_ip6fw_socket class removed, same as above. */
+			return SECCLASS_SOCKET;
 		case NETLINK_DNRTMSG:
 			return SECCLASS_NETLINK_DNRT_SOCKET;
 		case NETLINK_KOBJECT_UEVENT:
@@ -1205,6 +1209,37 @@ static int selinux_proc_get_sid(struct dentry *dentry,
 	return -EINVAL;
 }
 #endif
+
+/* Look up a genfscon context for an arbitrary path on a genfs filesystem
+ * (sysfs, debugfs, proc, ...). */
+static int selinux_genfs_get_sid(struct dentry *dentry, u16 tclass,
+				 const char *fstype, u32 *sid)
+{
+	int rc;
+	char *buffer, *path;
+
+	buffer = (char *)__get_free_page(GFP_KERNEL);
+	if (!buffer)
+		return -ENOMEM;
+
+	path = dentry_path_raw(dentry, buffer, PAGE_SIZE);
+	if (IS_ERR(path)) {
+		rc = PTR_ERR(path);
+	} else {
+		if (!strcmp(fstype, "proc")) {
+			/* each process gets a /proc/PID/ entry. Strip off the
+			 * PID part to get a valid selinux labeling.
+			 * e.g. /proc/1/net/rpc/nfs -> /net/rpc/nfs */
+			while (path[1] >= '0' && path[1] <= '9') {
+				path[1] = '/';
+				path++;
+			}
+		}
+		rc = security_genfs_sid(fstype, path, tclass, sid);
+	}
+	free_page((unsigned long)buffer);
+	return rc;
+}
 
 /* The inode's security attributes must be initialized before first use. */
 static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry)
@@ -1354,6 +1389,29 @@ static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dent
 		break;
 	case SECURITY_FS_USE_MNTPOINT:
 		isec->sid = sbsec->mntpoint_sid;
+		break;
+	case SECURITY_FS_USE_GENFS:
+		/* Security policy has a genfs entry for this path. */
+		if (opt_dentry) {
+			dentry = dget(opt_dentry);
+		} else {
+			dentry = d_find_alias(inode);
+		}
+		if (!dentry) {
+			/* Try again when a dentry is available. */
+			goto out_unlock;
+		}
+		isec->sclass = inode_mode_to_security_class(inode->i_mode);
+		rc = selinux_genfs_get_sid(dentry, isec->sclass,
+					   inode->i_sb->s_type->name, &sid);
+		dput(dentry);
+		if (rc == -ENOENT) {
+			sid = sbsec->sid;
+			rc = 0;
+		}
+		if (rc)
+			goto out_unlock;
+		isec->sid = sid;
 		break;
 	default:
 		/* Default to the fs superblock SID. */

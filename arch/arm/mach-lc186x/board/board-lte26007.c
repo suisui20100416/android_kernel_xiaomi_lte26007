@@ -85,6 +85,9 @@ struct monitor_battery_platform_data bci_data = {
 	.monitoring_interval    = 20,
 	.max_charger_voltagemV  = 4200,//change CV to 4350 when use 4.35V battery
 	.termination_currentmA  = 150,
+	/* lte26007 2026-12-03: USB 充电电流保持 500mA（USB 2.0 口预算）。
+	 * 曾试 900mA，但设备枚举为 USB 2.0 时主机只保证 500mA，超出导致
+	 * VBUS 跌落、UVLO 更快（启动 ~60s 即掉电）。 */
 	.usb_battery_currentmA  = 500,
 	.ac_battery_currentmA   = 700,
 	.rechg_voltagemV = 100,
@@ -219,8 +222,10 @@ struct extern_charger_platform_data exchg_data ={
     .max_charger_voltagemV  = 4350,
     .termination_currentmA  = 100,
     .dpm_voltagemV          = 4360,
+    /* lte26007 2026-12-03: 保持 500mA（USB 2.0 口预算），900mA 会让
+     * VBUS 跌落、UVLO 更快。 */
     .usb_cin_limit_currentmA= 500,
-    .usb_battery_currentmA  = 550,
+    .usb_battery_currentmA  = 500,
     .ac_cin_limit_currentmA = 1050,
     .ac_battery_currentmA   = 1050,
     .feature = 1,
@@ -472,6 +477,11 @@ static struct mfp_pull_cfg comip_mfp_pull_cfg[] = {
 #endif
 	{COMIP_GPIO_KEY_VOLUMEUP,	MFP_PULL_UP},
 	{COMIP_GPIO_KEY_VOLUMEDOWN,	MFP_PULL_UP},
+	/* lte26007 2026-12-03：OTG ID 引脚（GPIO161）上拉。
+	 * 实测启动 ~30 秒后 USB 控制器整体死（EP0/SET_CONFIGURATION
+	 * 全超时、u2d_usb_init 的 CURMOD 等待失败 = 控制器切 host）。
+	 * ID 引脚浮空可能漂移为 0 触发 OTG 硬件切 host，加上拉固定为 1。 */
+	{USB_OTG_ID_PIN,	MFP_PULL_UP},
 
 #if defined(CONFIG_RTK_BLUETOOTH) || defined(CONFIG_BRCM_BLUETOOTH)
 	{UART2_CTS_PIN,	MFP_PULL_DOWN},
@@ -632,7 +642,9 @@ static struct pmic_reg_st lc1160_init_regs[] = {
 	{LC1160_REG_LDOA2CR, 0x01, LC1160_REG_BITMASK_LDOA2SLP},
 	/*DCDC9 disable when sleep */
 	{LC1160_REG_DC9OVS1, 0x00, LC1160_REG_BITMASK_DC9OVS1_DC9EN},
-	/* ALDO1/4/5/6/7/8/9/10/11/12 disable when sleep */
+	/* ALDO1/4/5/6/7/8/9/10/11 disable when sleep.
+	 * lte26007: ALDO12 (USB PHY 1.8V) 例外，sleep 时保持开启；
+	 * 其余维持原厂 sleep 关闭（原 Q 调试期曾全部保持，实测于挂死无效，已回退）。 */
 	{LC1160_REG_LDOA_SLEEP_MODE1, 0x00, LC1160_REG_BITMASK_LDOA5_ALLOW_IN_SLP},
 	{LC1160_REG_LDOA_SLEEP_MODE1, 0x00, LC1160_REG_BITMASK_LDOA6_ALLOW_IN_SLP},
 	{LC1160_REG_LDOA_SLEEP_MODE2, 0x00, LC1160_REG_BITMASK_LDOA1_ALLOW_IN_SLP},
@@ -642,14 +654,15 @@ static struct pmic_reg_st lc1160_init_regs[] = {
 	{LC1160_REG_LDOA_SLEEP_MODE3, 0x00, LC1160_REG_BITMASK_LDOA9_ALLOW_IN_SLP},
 	{LC1160_REG_LDOA_SLEEP_MODE3, 0x00, LC1160_REG_BITMASK_LDOA10_ALLOW_IN_SLP},
 	{LC1160_REG_LDOA_SLEEP_MODE3, 0x00, LC1160_REG_BITMASK_LDOA11_ALLOW_IN_SLP},
-	{LC1160_REG_LDOA_SLEEP_MODE3, 0x00, LC1160_REG_BITMASK_LDOA12_ALLOW_IN_SLP},
+	{LC1160_REG_LDOA_SLEEP_MODE3, LC1160_REG_BITMASK_LDOA12_ALLOW_IN_SLP, LC1160_REG_BITMASK_LDOA12_ALLOW_IN_SLP},
 	/* DLDO1/2 enter ECO mode when sleep */
 	{LC1160_REG_LDOD1CR, 0x01, LC1160_REG_BITMASK_LDOD1SLP},
 	{LC1160_REG_LDOD2CR, 0x01, LC1160_REG_BITMASK_LDOD2SLP},
 	{LC1160_REG_LDOD4CR, 0x01, LC1160_REG_BITMASK_LDOD4SLP},
 	{LC1160_REG_LDOD5CR, 0x01, LC1160_REG_BITMASK_LDOD5SLP},
-	/* DLDO6/7/8/9/10/11/ disable when sleep. DLDO3 closed by mmc driver. */
-	{LC1160_REG_LDOD_SLEEP_MODE1, 0x00, LC1160_REG_BITMASK_LDOD6_ALLOW_IN_SLP},
+	/* DLDO6/7/8/9/10/11 disable when sleep. DLDO3 closed by mmc driver.
+	 * lte26007: DLDO6 (USB PHY 1.2V) 例外，sleep 时保持开启（同 ALDO12）。 */
+	{LC1160_REG_LDOD_SLEEP_MODE1, LC1160_REG_BITMASK_LDOD6_ALLOW_IN_SLP, LC1160_REG_BITMASK_LDOD6_ALLOW_IN_SLP},
 	{LC1160_REG_LDOD_SLEEP_MODE1, 0x00, LC1160_REG_BITMASK_LDOD7_ALLOW_IN_SLP},
 	{LC1160_REG_LDOD_SLEEP_MODE1, 0x00, LC1160_REG_BITMASK_LDOD8_ALLOW_IN_SLP},
 	{LC1160_REG_LDOD_SLEEP_MODE2, 0x00, LC1160_REG_BITMASK_LDOD9_ALLOW_IN_SLP},
@@ -1158,7 +1171,9 @@ static struct comipfb_platform_data comip_lcd_info = {
 	.phy_ref_freq = 26000,	/* KHz */
 	.gpio_rst = LCD_RESET_PIN,
 	.gpio_im = -1,
-	.flags = COMIPFB_SLEEP_POWEROFF,
+	/* lte26007: 启用可缓存 fb mmap + pan 时 cache flush；writecombine 映射下
+	 * 闭源 HWC 每帧 memcpy 进 fb 仅 ~53MB/s（70ms/帧）。 */
+	.flags = COMIPFB_SLEEP_POWEROFF | COMIPFB_CACHED_BUFFER,
 	.bl_control = comip_lcd_bl_control,
 };
 static void __init comip_init_lcd(void)

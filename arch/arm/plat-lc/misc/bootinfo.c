@@ -153,7 +153,7 @@ static ssize_t boot_mode_show(struct kobject *kobj, struct kobj_attribute *attr,
 
 	val = get_boot_mode();
 
-	for (i = 0; i < REBOOT_MAX; i++) {
+	for (i = 0; i < BOOT_MODE_MAX; i++) {
 		s += sprintf(s,"%s ", boot_mode_strings[i]);
 		if(val == i)
 			s += sprintf(s, "[Active]\n");
@@ -240,6 +240,14 @@ static int bootinfo_reboot_notifier(struct notifier_block *nb,
 				reboot_reason = REBOOT_RTC_ALARM;
 			else if (!strcmp(cmd, "panic"))
 				reboot_reason = REBOOT_CRITICAL;
+			/* lte26007: Android 10's `adb reboot` passes the command string
+			 * "adb" and `reboot` (user shell) passes "userrequested".  Both
+			 * are ordinary full reboots -- without this mapping they hit
+			 * REBOOT_UNKNOWN and the bootloader failed to hand the kernel a
+			 * valid initrd ("Initramfs unpacking failed: junk in compressed
+			 * archive" on every next boot). */
+			else if (!strcmp(cmd, "adb") || !strcmp(cmd, "userrequested"))
+				reboot_reason = REBOOT_NORMAL;
 			else
 				reboot_reason = REBOOT_UNKNOWN;
 		}

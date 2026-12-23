@@ -1023,4 +1023,12 @@ config FSG_SYNC_WORK
 	  speed,say Y.If unsure, say N.This may be unsafe under lose
 	  power condition.
 
+
+config USB_CONFIGFS
+	tristate "USB Configfs-based Gadget (lte26007 adb)"
+	depends on USB_GADGET
+	select USB_LIBCOMPOSITE
+	help
+	  Configfs-based USB gadget framework (needed for functionfs/adb on Q).
+
 endif # USB_GADGET

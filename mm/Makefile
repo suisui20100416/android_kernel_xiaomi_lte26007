@@ -20,6 +20,7 @@ obj-y			:= filemap.o mempool.o oom_kill.o fadvise.o \
 			   interval_tree.o $(mmu-y)
 
 obj-y += init-mm.o
+obj-y += memfd.o
 
 ifdef CONFIG_NO_BOOTMEM
 	obj-y		+= nobootmem.o

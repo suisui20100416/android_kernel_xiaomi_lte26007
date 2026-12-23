@@ -2407,6 +2407,17 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
 		if (arg2 || arg3 || arg4 || arg5)
 			return -EINVAL;
 		return current->no_new_privs ? 1 : 0;
+	case PR_SET_VMA:
+		/*
+		 * lte26007 3.10 bring-up: real VMA naming needs the msm-3.4
+		 * mm change (anon_name in struct vm_area_struct + vma_merge
+		 * name arg).  Android 10's scudo allocator hard-fails when
+		 * this prctl errors, so accept-and-ignore -- names are
+		 * debug-only and have no functional effect.
+		 */
+		if (arg2 != PR_SET_VMA_ANON_NAME)
+			return -EINVAL;
+		return 0;
 	default:
 		error = -EINVAL;
 		break;

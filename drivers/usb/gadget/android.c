@@ -93,7 +93,7 @@ struct android_dev {
 	struct device *dev;
 
 	bool enabled;
-	int disable_depth;
+	bool config_added;
 	struct mutex mutex;
 	bool connected;
 	bool sw_connected;
@@ -199,32 +199,6 @@ static void android_work(struct work_struct *data)
 	}
 }
 
-static void android_enable(struct android_dev *dev)
-{
-	struct usb_composite_dev *cdev = dev->cdev;
-
-	if (WARN_ON(!dev->disable_depth))
-		return;
-
-	if (--dev->disable_depth == 0) {
-		usb_add_config(cdev, &android_config_driver,
-					android_bind_config);
-		usb_gadget_connect(cdev->gadget);
-	}
-}
-
-static void android_disable(struct android_dev *dev)
-{
-	struct usb_composite_dev *cdev = dev->cdev;
-
-	if (dev->disable_depth++ == 0) {
-		usb_gadget_disconnect(cdev->gadget);
-		/* Cancel pending control requests */
-		usb_ep_dequeue(cdev->gadget->ep0, cdev->req);
-		usb_remove_config(cdev, &android_config_driver);
-	}
-}
-
 /*-------------------------------------------------------------------------*/
 /* Supported functions initialization */
 
@@ -233,6 +207,51 @@ struct functionfs_config {
 	bool enabled;
 	struct ffs_data *data;
 };
+
+static struct android_usb_function ffs_function;
+static void android_enable(struct android_dev *dev);
+static void android_disable(struct android_dev *dev);
+static void android_update_config(struct android_dev *dev, const char *reason);
+
+static void android_update_config(struct android_dev *dev, const char *reason)
+{
+	struct usb_composite_dev *cdev = dev->cdev;
+	struct functionfs_config *ffs = ffs_function.config;
+	bool want_config = dev->enabled &&
+		(!ffs || !ffs->enabled || ffs->opened);
+	int ret;
+
+	if (want_config && !dev->config_added) {
+		ret = usb_add_config(cdev, &android_config_driver,
+				     android_bind_config);
+		if (ret) {
+			pr_err("android_usb: config add failed: %d (%s)\n",
+			       ret, reason);
+			return;
+		}
+		dev->config_added = true;
+	} else if (!want_config && dev->config_added) {
+		usb_gadget_disconnect(cdev->gadget);
+		usb_ep_dequeue(cdev->gadget->ep0, cdev->req);
+		usb_remove_config(cdev, &android_config_driver);
+		dev->config_added = false;
+	}
+
+	if (want_config && dev->config_added)
+		usb_gadget_connect(cdev->gadget);
+}
+
+
+static void android_enable(struct android_dev *dev)
+{
+	android_update_config(dev, "enable");
+}
+
+static void android_disable(struct android_dev *dev)
+{
+	dev->enabled = false;
+	android_update_config(dev, "disable");
+}
 
 static int ffs_function_init(struct android_usb_function *f,
 			     struct usb_composite_dev *cdev)
@@ -252,26 +271,16 @@ static void ffs_function_cleanup(struct android_usb_function *f)
 
 static void ffs_function_enable(struct android_usb_function *f)
 {
-	struct android_dev *dev = _android_dev;
 	struct functionfs_config *config = f->config;
 
 	config->enabled = true;
-
-	/* Disable the gadget until the function is ready */
-	if (!config->opened)
-		android_disable(dev);
 }
 
 static void ffs_function_disable(struct android_usb_function *f)
 {
-	struct android_dev *dev = _android_dev;
 	struct functionfs_config *config = f->config;
 
 	config->enabled = false;
-
-	/* Balance the disable that was called in closed_callback */
-	if (!config->opened)
-		android_enable(dev);
 }
 
 static int ffs_function_bind_config(struct android_usb_function *f,
@@ -341,6 +350,13 @@ static int functionfs_ready_callback(struct ffs_data *ffs)
 
 	mutex_lock(&dev->mutex);
 
+	if (config->data && config->data != ffs) {
+		pr_err("android_usb: ffs ready from %p while %p is open\n",
+		       ffs, config->data);
+		ret = -EBUSY;
+		goto err;
+	}
+
 	ret = functionfs_bind(ffs, dev->cdev);
 	if (ret)
 		goto err;
@@ -348,8 +364,7 @@ static int functionfs_ready_callback(struct ffs_data *ffs)
 	config->data = ffs;
 	config->opened = true;
 
-	if (config->enabled)
-		android_enable(dev);
+	android_update_config(dev, "ffs-ready");
 
 err:
 	mutex_unlock(&dev->mutex);
@@ -363,14 +378,22 @@ static void functionfs_closed_callback(struct ffs_data *ffs)
 
 	mutex_lock(&dev->mutex);
 
-	if (config->enabled)
-		android_disable(dev);
+	if (config->data != ffs) {
+		pr_warn("android_usb: ignore stale ffs close data=%p current=%p\n",
+			ffs, config->data);
+		goto done;
+	}
 
 	config->opened = false;
 	config->data = NULL;
+	android_update_config(dev, "ffs-close");
 
+	/* Remove the FunctionFS usb_function before ffs_data_clear() frees
+	 * stringtabs.  functionfs_unbind() alone only drops the gadget/ep0
+	 * binding and leaves function->strings reachable from composite. */
 	functionfs_unbind(ffs);
 
+done:
 	mutex_unlock(&dev->mutex);
 }
 
@@ -1378,18 +1401,18 @@ static ssize_t enable_store(struct device *pdev, struct device_attribute *attr,
 			if (f->enable)
 				f->enable(f);
 		}
-		android_enable(dev);
 		dev->enabled = true;
+		android_enable(dev);
 	} else if (!enabled && dev->enabled) {
-	#ifdef CONFIG_USB_GADGET_WAKELOCK
+#ifdef CONFIG_USB_GADGET_WAKELOCK
 		usb_gadget_timeout_flag = 1;
-	#endif
+#endif
+		dev->enabled = false;
 		android_disable(dev);
 		list_for_each_entry(f, &dev->enabled_functions, enabled_list) {
 			if (f->disable)
 				f->disable(f);
 		}
-		dev->enabled = false;
 	} else {
 		pr_err("android_usb: already %s\n",
 				dev->enabled ? "enabled" : "disabled");
@@ -1680,7 +1703,8 @@ static int __init init(void)
 		goto err_dev;
 	}
 
-	dev->disable_depth = 1;
+	dev->enabled = false;
+	dev->config_added = false;
 	dev->functions = supported_functions;
 	INIT_LIST_HEAD(&dev->enabled_functions);
 	INIT_WORK(&dev->work, android_work);

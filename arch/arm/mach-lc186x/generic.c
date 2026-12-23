@@ -117,6 +117,14 @@ static void comip_poweroff(void)
 }
 
 #if defined(CONFIG_COMIP_PMIC_REBOOT)
+/* lte26007: keep the stock PMIC reboot path.  The initrd "junk in compressed
+ * archive" panics after `adb reboot` were not a PMIC problem -- the bootinfo
+ * reboot notifier mapped the adb-reboot command string ("adb") to
+ * REBOOT_UNKNOWN, and the bootloader then failed to hand the kernel a valid
+ * ramdisk.  WDT/AP-register resets are worse: comip_reset("AP") does not even
+ * take effect and the system only resets 41s later via the WDT3 timeout.  The
+ * real fix is mapping "adb" (and "userrequested") to REBOOT_NORMAL in
+ * plat-lc/misc/bootinfo.c so the bootloader sees a normal reboot. */
 static void comip_restart(char mode, const char *cmd)
 {
 	if (pm_power_off)

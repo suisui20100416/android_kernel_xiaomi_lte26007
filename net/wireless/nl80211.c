@@ -9048,6 +9048,13 @@ static struct genl_multicast_group nl80211_scan_mcgrp = {
 static struct genl_multicast_group nl80211_regulatory_mcgrp = {
 	.name = "regulatory",
 };
+/* lte26007: Broadcom WifiHAL (libwifi-hal) 初始化时必须加入 nl80211 的
+ * "vendor" 组并强制校验成功；3.10 原生 nl80211 无该组，而 bcmdhd 的
+ * VENDOR_EXT_SUPPORT 未启用、不依赖厂商事件。这里注册默认名为 "vendor"
+ * 的组，使 WifiHAL 初始化通过（无实际 vendor 事件发送）。 */
+static struct genl_multicast_group nl80211_vendor_mcgrp = {
+	.name = "vendor",
+};
 
 /* notification functions */
 
@@ -10842,6 +10849,11 @@ int nl80211_init(void)
 		goto err_out;
 
 	err = genl_register_mc_group(&nl80211_fam, &nl80211_mlme_mcgrp);
+	if (err)
+		goto err_out;
+
+	/* lte26007: WifiHAL 要求 nl80211 "vendor" multicast group */
+	err = genl_register_mc_group(&nl80211_fam, &nl80211_vendor_mcgrp);
 	if (err)
 		goto err_out;
 

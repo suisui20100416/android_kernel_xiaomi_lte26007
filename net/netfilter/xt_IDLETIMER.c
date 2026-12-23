@@ -42,6 +42,7 @@
 #include <linux/skbuff.h>
 #include <linux/workqueue.h>
 #include <linux/sysfs.h>
+#include <linux/ktime.h>
 #include <net/net_namespace.h>
 
 struct idletimer_tg_attr {
@@ -72,10 +73,16 @@ static void notify_netlink_uevent(const char *label, struct idletimer_tg *timer)
 {
 	char label_msg[NLMSG_MAX_SIZE];
 	char state_msg[NLMSG_MAX_SIZE];
-	char *envp[] = { label_msg, state_msg, NULL };
+	char time_msg[NLMSG_MAX_SIZE];
+	char uid_msg[NLMSG_MAX_SIZE];
+	char *envp[] = { label_msg, state_msg, time_msg, uid_msg, NULL };
 	int res;
 
-	res = snprintf(label_msg, NLMSG_MAX_SIZE, "LABEL=%s",
+	/* lte26007: Android 10 netd NetlinkHandler 从 "INTERFACE"/"TIME_NS"/
+	 * "UID" 读取 xt_idletimer uevent；旧的 "LABEL=" 会让 findParam
+	 * ("INTERFACE") 返回 NULL，netd ParseInt(NULL) 空指针崩溃并触发
+	 * netd.rc 的 onrestart restart zygote（框架软重启）。 */
+	res = snprintf(label_msg, NLMSG_MAX_SIZE, "INTERFACE=%s",
 		       label);
 	if (NLMSG_MAX_SIZE <= res) {
 		pr_err("message too long (%d)", res);
@@ -87,7 +94,19 @@ static void notify_netlink_uevent(const char *label, struct idletimer_tg *timer)
 		pr_err("message too long (%d)", res);
 		return;
 	}
-	pr_debug("putting nlmsg: <%s> <%s>\n", label_msg, state_msg);
+	res = snprintf(time_msg, NLMSG_MAX_SIZE, "TIME_NS=%lld",
+		       (long long)ktime_to_ns(ktime_get()));
+	if (NLMSG_MAX_SIZE <= res) {
+		pr_err("message too long (%d)", res);
+		return;
+	}
+	res = snprintf(uid_msg, NLMSG_MAX_SIZE, "UID=-1");
+	if (NLMSG_MAX_SIZE <= res) {
+		pr_err("message too long (%d)", res);
+		return;
+	}
+	pr_debug("putting nlmsg: <%s> <%s> <%s> <%s>\n",
+		 label_msg, state_msg, time_msg, uid_msg);
 	kobject_uevent_env(idletimer_tg_kobj, KOBJ_CHANGE, envp);
 	return;
 

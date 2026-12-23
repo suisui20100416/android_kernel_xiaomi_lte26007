@@ -210,12 +210,10 @@ static const struct ieee80211_iface_limit common_if_limits[] = {
 	.max = 2,
 	.types = BIT(NL80211_IFTYPE_P2P_GO) | BIT(NL80211_IFTYPE_P2P_CLIENT),
 	},
-#if defined(WL_CFG80211_P2P_DEV_IF)
-	{
-	.max = 1,
-	.types = BIT(NL80211_IFTYPE_P2P_DEVICE),
-	},
-#endif /* WL_CFG80211_P2P_DEV_IF */
+	/* Leadcore LC1860 (lte26007): the P2P_DEVICE entry was removed -
+	 * wiphy->interface_modes no longer advertises it (add_virtual_iface
+	 * returns -ENODEV), and cfg80211 wiphy_register rejects combinations
+	 * whose types exceed interface_modes (-EINVAL killed the whole probe). */
 	{
 	.max = 1,
 	.types = BIT(NL80211_IFTYPE_ADHOC),
@@ -8452,6 +8450,12 @@ static s32 wl_setup_wiphy(struct wireless_dev *wdev, struct device *sdiofunc_dev
 #endif /* WL_CFG80211_P2P_DEV_IF */
 		| BIT(NL80211_IFTYPE_AP);
 
+	/* Leadcore LC1860 (lte26007): bcmdhd advertises P2P_DEVICE but its
+	 * add_virtual_iface cannot actually create it (-ENODEV), which makes
+	 * wpa_supplicant (DEDICATED_P2P_DEVICE path) fail and exit(255) right
+	 * after init. Do not advertise what we cannot deliver. */
+	wdev->wiphy->interface_modes &= ~BIT(NL80211_IFTYPE_P2P_DEVICE);
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0)) && \
 	(defined(WL_IFACE_COMB_NUM_CHANNELS) || defined(WL_CFG80211_P2P_DEV_IF))
 	WL_DBG(("Setting interface combinations for common mode\n"));
@@ -13947,6 +13951,9 @@ static int wl_setup_rfkill(struct bcm_cfg80211 *cfg, bool setup)
 			goto err_out;
 		}
 
+		/* Leadcore lte26007: 默认 unblocked, 避免 down/up 循环后
+		 * wpa_supplicant 的 wlan0 UP 被 ERFKILL 拒绝 */
+		rfkill_init_sw_state(cfg->rfkill, 0);
 		err = rfkill_register(cfg->rfkill);
 
 		if (err)

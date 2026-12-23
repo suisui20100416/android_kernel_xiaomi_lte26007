@@ -14,7 +14,8 @@
 #include <plat/lc_ion.h>
 #include <linux/vmalloc.h>
 
-#define COMIP_CAMERA_DEBUG
+/* lte26007: 相机调试期打开过, 正式版关闭 (见 comip-video.c 同名宏说明) */
+//#define COMIP_CAMERA_DEBUG
 #ifdef COMIP_CAMERA_DEBUG
 #define CAMERA_PRINT(fmt, args...) printk(KERN_ERR "camera: " fmt, ##args)
 #else
