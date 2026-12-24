@@ -255,6 +255,7 @@
 #include <linux/fips.h>
 #include <linux/ptrace.h>
 #include <linux/kmemcheck.h>
+#include <linux/syscalls.h>
 
 #ifdef CONFIG_GENERIC_HARDIRQS
 # include <linux/irq.h>
@@ -1215,6 +1216,56 @@ static ssize_t
 urandom_read(struct file *file, char __user *buf, size_t nbytes, loff_t *ppos)
 {
 	return extract_entropy_user(&nonblocking_pool, buf, nbytes);
+}
+
+/*
+ * lte26007: backport getrandom(2)（上游 3.17 引入，ARM 系统调用号 384）。
+ * Android 10 用户态（SukiSU ksud 的 temporary-root 状态加密等）会直接调用
+ * SYS_getrandom，3.10 的该槽位原为 sys_ni_syscall，会返回 -ENOSYS。
+ */
+SYSCALL_DEFINE3(getrandom, char __user *, buf, size_t, count,
+		unsigned int, flags)
+{
+	ssize_t n, total = 0;
+	ssize_t ret;
+
+	if (flags & ~(GRND_NONBLOCK | GRND_RANDOM))
+		return -EINVAL;
+
+	if (count > INT_MAX)
+		count = INT_MAX;
+
+	if (!count)
+		return 0;
+
+	if (flags & GRND_RANDOM) {
+		/* /dev/random 语义：按可用熵返回，GRND_NONBLOCK 时不足返回 -EAGAIN */
+		while (count > 0) {
+			n = count;
+			if (n > SEC_XFER_SIZE)
+				n = SEC_XFER_SIZE;
+			n = extract_entropy_user(&blocking_pool, buf, n);
+			if (n < 0)
+				return total ? total : n;
+			if (n == 0) {
+				if (flags & GRND_NONBLOCK)
+					return total ? total : -EAGAIN;
+				wait_event_interruptible(random_read_wait,
+					input_pool.entropy_count >=
+						random_read_wakeup_thresh);
+				if (signal_pending(current))
+					return total ? total : -ERESTARTSYS;
+				continue;
+			}
+			total += n;
+			break; /* 与 /dev/random 一致：允许短读 */
+		}
+		return total;
+	}
+
+	/* urandom 语义：返回请求长度（除非 copy_to_user 失败或被打断） */
+	ret = extract_entropy_user(&nonblocking_pool, buf, count);
+	return ret;
 }
 
 static unsigned int
