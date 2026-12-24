@@ -303,10 +303,24 @@ static struct dentry *proc_lookupfd(struct inode *dir, struct dentry *dentry,
 int proc_fd_permission(struct inode *inode, int mask)
 {
 	int rv = generic_permission(inode, mask);
+	struct task_struct *task;
+
 	if (rv == 0)
 		return 0;
-	if (task_pid(current) == proc_pid(inode))
-		rv = 0;
+
+	/*
+	 * Allow any thread in the same thread group as the target task to
+	 * access its /proc/pid/fd directory.  Comparing only the current
+	 * thread's pid rejects worker threads of a non-dumpable process
+	 * (e.g. Android 10 system_server binder threads reading
+	 * /proc/self/fd/N).
+	 */
+	task = get_proc_task(inode);
+	if (task) {
+		if (same_thread_group(current, task))
+			rv = 0;
+		put_task_struct(task);
+	}
 	return rv;
 }
 

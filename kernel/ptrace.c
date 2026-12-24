@@ -235,8 +235,15 @@ static int __ptrace_may_access(struct task_struct *task, unsigned int mode)
 	 * or halting the specified task is impossible.
 	 */
 	int dumpable = 0;
-	/* Don't let security modules deny introspection */
-	if (task == current)
+	/*
+	 * Don't let security modules deny introspection.
+	 * Newer kernels also treat tasks in the same thread group as self:
+	 * /proc/self resolves to the group leader, so a non-dumpable process
+	 * calling readlink("/proc/self/fd/N") from a worker thread must not
+	 * be rejected here (Android 10 system_server does this while
+	 * installing packages).
+	 */
+	if (same_thread_group(task, current))
 		return 0;
 	rcu_read_lock();
 	tcred = __task_cred(task);
